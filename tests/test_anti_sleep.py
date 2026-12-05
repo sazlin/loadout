@@ -55,13 +55,12 @@ def _uname_bin(tmp_path: Path, *, system: str) -> Path:
 def _darwin_bin(tmp_path: Path) -> Path:
     bindir = _uname_bin(tmp_path, system="Darwin")
     args_file = tmp_path / "caffeinate.args"
-    # Stay in-process so ps args still name this stub and include -i.
+    # Shell stub: comm stays caffeinate and argv still includes -i without python cold-start.
+    args_path = args_file.resolve()
     (bindir / "caffeinate").write_text(
-        "#!/usr/bin/env python3\n"
-        "import sys\n"
-        "import time\n"
-        f"open({str(args_file)!r}, 'w', encoding='utf-8').write(' '.join(sys.argv[1:]) + '\\n')\n"
-        "time.sleep(999)\n"
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$*\" > '{args_path}'\n"
+        "while sleep 999; do :; done\n"
     )
     (bindir / "caffeinate").chmod(0o755)
     return bindir
@@ -355,7 +354,7 @@ def test_overlapping_starts_leave_one_keeper(tmp_path: Path) -> None:
         )
         for _ in range(2)
     ]
-    results = [proc.communicate(timeout=10) for proc in procs]
+    results = [proc.communicate(timeout=30) for proc in procs]
     try:
         assert [proc.returncode for proc in procs] == [0, 0]
         texts = [stdout for stdout, _stderr in results]
@@ -499,7 +498,7 @@ def test_overlapping_renews_leave_one_keeper(tmp_path: Path) -> None:
         )
         for _ in range(2)
     ]
-    results = [proc.communicate(timeout=10) for proc in procs]
+    results = [proc.communicate(timeout=30) for proc in procs]
     try:
         assert [proc.returncode for proc in procs] == [0, 0]
         assert all("renewed" in stdout for stdout, _stderr in results)
