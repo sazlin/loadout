@@ -129,10 +129,8 @@ lock_wait_max_attempts() {
   if [[ -z "$args" ]]; then
     args="$(ps -ww -p "$holder" -o command= 2>/dev/null || true)"
   fi
-  case "$args" in
-    */keep-awake | */keep-awake\ * | keep-awake | keep-awake\ *)
-      echo "$LOCK_WAIT_PEER_ATTEMPTS"
-      ;;
+  case " ${args} " in
+    *" keep-awake "*) echo "$LOCK_WAIT_PEER_ATTEMPTS" ;;
     *) echo "$LOCK_WAIT_ATTEMPTS" ;;
   esac
 }
