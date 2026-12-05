@@ -424,6 +424,64 @@ def test_start_does_not_steal_live_lock(tmp_path: Path) -> None:
             lockdir.rmdir()
 
 
+@pytest.mark.parametrize(
+    "argv0",
+    ["/tmp/keep-awake", "./scripts/keep-awake"],
+)
+def test_start_waits_longer_for_path_invoked_keep_awake_peer(
+    tmp_path: Path,
+    argv0: str,
+) -> None:
+    bindir = _darwin_bin(tmp_path)
+    holder = subprocess.Popen(["bash", "-c", f"exec -a {argv0} sleep 60"])
+    lockdir = _lockdir(tmp_path)
+    try:
+        lockdir.mkdir(parents=True)
+        (lockdir / "pid").write_text(f"{holder.pid}\n")
+        started = time.monotonic()
+        completed = subprocess.run(
+            [str(SCRIPT), "start", "120"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=_env(tmp_path, extra_path=bindir),
+            timeout=25,
+        )
+        elapsed = time.monotonic() - started
+        assert completed.returncode == 1
+        assert "timed out" in completed.stderr
+        assert elapsed >= 15.0
+        assert _keeper_pids(bindir) == []
+        assert lockdir.is_dir()
+        assert (lockdir / "pid").read_text().strip() == str(holder.pid)
+    finally:
+        holder.kill()
+        holder.wait()
+        pid_path = lockdir / "pid"
+        if pid_path.exists():
+            pid_path.unlink()
+        if lockdir.exists():
+            lockdir.rmdir()
+
+
+def test_lock_wait_peer_predicate_is_named_keep_awake_check() -> None:
+    text = SCRIPT.read_text()
+    assert "lock_holder_is_peer()" in text
+    peer_start = text.index("lock_holder_is_peer()")
+    wait_start = text.index("lock_wait_max_attempts()")
+    peer_body = text[peer_start:wait_start]
+    wait_body = text[wait_start : text.index("lockdir_age_seconds()")]
+    assert "keep-awake" in peer_body
+    assert "LOCK_WAIT_ATTEMPTS" not in peer_body
+    assert "echo" not in peer_body
+    assert "keep-awake" not in wait_body
+    assert 'echo "$LOCK_WAIT_ATTEMPTS"' in wait_body
+    assert 'echo "$LOCK_WAIT_PEER_ATTEMPTS"' in wait_body
+    keeper = text[text.index("is_keeper_pid()") : text.index("running_pid()")]
+    assert "caffeinate" in keeper
+    assert '" -i "' in keeper or "*\" -i \"*" in keeper
+
+
 def test_concurrent_status_and_start_leave_one_tracked_keeper(tmp_path: Path) -> None:
     bindir = _darwin_bin(tmp_path)
     dead = subprocess.Popen(["true"])

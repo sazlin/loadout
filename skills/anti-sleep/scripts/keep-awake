@@ -115,24 +115,32 @@ lock_holder_alive() {
   kill -0 -- "$holder" 2>/dev/null
 }
 
-lock_wait_max_attempts() {
-  # Sleep is 0.05s so LOCK_WAIT_ATTEMPTS≈5s and LOCK_WAIT_PEER_ATTEMPTS≈20s.
-  # The longer wait is for a peer keep-awake script holding the lockdir, not
-  # caffeinate. Same args= then command= fallback as is_keeper_pid.
-  local holder args
-  [[ -f "$LOCKDIR/pid" ]] || {
-    echo "$LOCK_WAIT_ATTEMPTS"
-    return 0
-  }
+lock_holder_is_peer() {
+  # Lockdir pid whose padded args contain keep-awake (path or token), so a
+  # second keep-awake waits for the peer. This is the keep-awake script
+  # holding the lockdir, not caffeinate. args= is empty on some BSD ps, so
+  # fall back to command=.
+  local holder args padded
+  [[ -f "$LOCKDIR/pid" ]] || return 1
   holder="$(tr -d '[:space:]' <"$LOCKDIR/pid" 2>/dev/null || true)"
   args="$(ps -ww -p "$holder" -o args= 2>/dev/null || true)"
   if [[ -z "$args" ]]; then
     args="$(ps -ww -p "$holder" -o command= 2>/dev/null || true)"
   fi
-  case " ${args} " in
-    *" keep-awake "*) echo "$LOCK_WAIT_PEER_ATTEMPTS" ;;
-    *) echo "$LOCK_WAIT_ATTEMPTS" ;;
+  padded=" ${args} "
+  case "$padded" in
+    *keep-awake*) return 0 ;;
   esac
+  return 1
+}
+
+lock_wait_max_attempts() {
+  # Sleep is 0.05s so LOCK_WAIT_ATTEMPTS≈5s and LOCK_WAIT_PEER_ATTEMPTS≈20s.
+  if lock_holder_is_peer; then
+    echo "$LOCK_WAIT_PEER_ATTEMPTS"
+  else
+    echo "$LOCK_WAIT_ATTEMPTS"
+  fi
 }
 
 lockdir_age_seconds() {
