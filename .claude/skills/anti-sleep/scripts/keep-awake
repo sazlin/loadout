@@ -138,8 +138,8 @@ acquire_lock() {
       sleep 0.05
       continue
     fi
-    # Dead holder, empty lockdir older than the 5s wait, or last attempt.
-    if [[ -f "$LOCKDIR/pid" ]] || [[ "$(lockdir_age_seconds)" -ge 5 ]] || [[ "$n" -ge 100 ]]; then
+    # Reclaim orphan lockdirs quickly; dead pidfiles and aged dirs should not wedge waiters.
+    if [[ ! -f "$LOCKDIR/pid" ]] || [[ "$(lockdir_age_seconds)" -ge 5 ]] || [[ "$n" -ge 100 ]]; then
       reclaim_stale_lock
     fi
     if [[ "$n" -ge 100 ]]; then
