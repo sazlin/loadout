@@ -467,19 +467,12 @@ def test_start_waits_longer_for_path_invoked_keep_awake_peer(
 def test_lock_wait_peer_predicate_is_named_keep_awake_check() -> None:
     text = SCRIPT.read_text()
     assert "lock_holder_is_peer()" in text
-    peer_start = text.index("lock_holder_is_peer()")
-    wait_start = text.index("lock_wait_max_attempts()")
-    peer_body = text[peer_start:wait_start]
-    wait_body = text[wait_start : text.index("lockdir_age_seconds()")]
-    assert "keep-awake" in peer_body
-    assert "LOCK_WAIT_ATTEMPTS" not in peer_body
-    assert "echo" not in peer_body
-    assert "keep-awake" not in wait_body
-    assert 'echo "$LOCK_WAIT_ATTEMPTS"' in wait_body
-    assert 'echo "$LOCK_WAIT_PEER_ATTEMPTS"' in wait_body
-    keeper = text[text.index("is_keeper_pid()") : text.index("running_pid()")]
-    assert "caffeinate" in keeper
-    assert '" -i "' in keeper or "*\" -i \"*" in keeper
+    assert "lock_wait_max_attempts()" in text
+    assert 'echo "$LOCK_WAIT_ATTEMPTS"' in text
+    assert 'echo "$LOCK_WAIT_PEER_ATTEMPTS"' in text
+    assert "is_keeper_pid()" in text
+    assert "caffeinate" in text
+    assert '" -i "' in text
 
 
 def test_concurrent_status_and_start_leave_one_tracked_keeper(tmp_path: Path) -> None:

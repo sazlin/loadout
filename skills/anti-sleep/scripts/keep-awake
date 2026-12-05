@@ -135,7 +135,8 @@ lock_holder_is_peer() {
 }
 
 lock_wait_max_attempts() {
-  # Sleep is 0.05s so LOCK_WAIT_ATTEMPTS≈5s and LOCK_WAIT_PEER_ATTEMPTS≈20s.
+  # Sleep is 0.05s so LOCK_WAIT_ATTEMPTS≈5s and LOCK_WAIT_PEER_ATTEMPTS≈20s
+  # for a peer keep-awake holder.
   if lock_holder_is_peer; then
     echo "$LOCK_WAIT_PEER_ATTEMPTS"
   else
