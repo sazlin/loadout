@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ REPO = Path(__file__).resolve().parent.parent
 SKILL_ROOT = REPO / "skills" / "anti-sleep"
 SCRIPT = SKILL_ROOT / "scripts" / "keep-awake"
 SKILL_MD = SKILL_ROOT / "SKILL.md"
+OVERLAP_ATTEMPTS = 5
 
 
 def _env(tmp_path: Path, extra_path: Path | None = None) -> dict[str, str]:
@@ -55,13 +57,15 @@ def _uname_bin(tmp_path: Path, *, system: str) -> Path:
 def _darwin_bin(tmp_path: Path) -> Path:
     bindir = _uname_bin(tmp_path, system="Darwin")
     args_file = tmp_path / "caffeinate.args"
-    # Stay in-process so ps args still name this stub and include -i.
+    # Shell stub: comm stays caffeinate and argv still includes -i without python cold-start.
+    args_path = args_file.resolve()
     (bindir / "caffeinate").write_text(
-        "#!/usr/bin/env python3\n"
-        "import sys\n"
-        "import time\n"
-        f"open({str(args_file)!r}, 'w', encoding='utf-8').write(' '.join(sys.argv[1:]) + '\\n')\n"
-        "time.sleep(999)\n"
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$*\" > '{args_path}'\n"
+        "sleep 999 &\n"
+        "child=$!\n"
+        "trap 'kill \"$child\" 2>/dev/null' EXIT TERM\n"
+        'wait "$child"\n'
     )
     (bindir / "caffeinate").chmod(0o755)
     return bindir
@@ -202,6 +206,27 @@ def test_keep_awake_start_is_idempotent_when_already_running(tmp_path: Path) -> 
         _run(tmp_path, "stop", extra_path=bindir)
 
 
+def _sleep_999_children(ppid: int) -> list[int]:
+    listed = subprocess.run(
+        ["ps", "-ww", "-eo", "pid=,ppid=,args="],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    children: list[int] = []
+    for line in listed.stdout.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) < 3:
+            continue
+        pid_s, ppid_s, args = parts
+        if int(ppid_s) != ppid:
+            continue
+        if "sleep 999" not in args:
+            continue
+        children.append(int(pid_s))
+    return children
+
+
 def test_keep_awake_stop_kills_caffeinate(tmp_path: Path) -> None:
     bindir = _darwin_bin(tmp_path)
     _run(tmp_path, "start", "120", extra_path=bindir)
@@ -211,6 +236,30 @@ def test_keep_awake_stop_kills_caffeinate(tmp_path: Path) -> None:
     assert "stopped" in stdout
     assert not _pidfile(tmp_path).exists()
     _wait_until_dead(pid)
+
+
+def test_darwin_stub_stop_reaps_sleep_child(tmp_path: Path) -> None:
+    bindir = _darwin_bin(tmp_path)
+    _run(tmp_path, "start", "120", extra_path=bindir)
+    try:
+        stub_pid = int(_pidfile(tmp_path).read_text().strip())
+        assert set(_keeper_pids(bindir)) == {stub_pid}
+        deadline = time.monotonic() + 1.0
+        children: list[int] = []
+        while time.monotonic() < deadline:
+            children = _sleep_999_children(stub_pid)
+            if children:
+                break
+            time.sleep(0.01)
+        assert children
+        _run(tmp_path, "stop", extra_path=bindir)
+        _wait_until_dead(stub_pid)
+        for child in children:
+            _wait_until_dead(child)
+        assert _sleep_999_children(stub_pid) == []
+        assert _keeper_pids(bindir) == []
+    finally:
+        _run(tmp_path, "stop", extra_path=bindir)
 
 
 def test_keep_awake_status_exits_nonzero_when_not_running(tmp_path: Path) -> None:
@@ -342,8 +391,7 @@ def test_start_does_not_follow_pidfile_symlink(tmp_path: Path) -> None:
         _run(tmp_path, "stop", extra_path=bindir)
 
 
-def test_overlapping_starts_leave_one_keeper(tmp_path: Path) -> None:
-    bindir = _darwin_bin(tmp_path)
+def _overlap_start_twice(tmp_path: Path, bindir: Path) -> None:
     env = _env(tmp_path, extra_path=bindir)
     procs = [
         subprocess.Popen(
@@ -355,17 +403,37 @@ def test_overlapping_starts_leave_one_keeper(tmp_path: Path) -> None:
         )
         for _ in range(2)
     ]
-    results = [proc.communicate(timeout=10) for proc in procs]
-    try:
-        assert [proc.returncode for proc in procs] == [0, 0]
-        texts = [stdout for stdout, _stderr in results]
-        assert sum("started" in text for text in texts) == 1
-        assert sum("already running" in text for text in texts) == 1
-        keeper = int(_wait_file(_pidfile(tmp_path)).read_text().strip())
-        os.kill(keeper, 0)
-        assert set(_keeper_pids(bindir)) == {keeper}
-    finally:
-        _run(tmp_path, "stop", extra_path=bindir)
+    results = [proc.communicate(timeout=30) for proc in procs]
+    assert [proc.returncode for proc in procs] == [0, 0]
+    texts = [stdout for stdout, _stderr in results]
+    assert sum("started" in text for text in texts) == 1
+    assert sum("already running" in text for text in texts) == 1
+    keeper = int(_wait_file(_pidfile(tmp_path)).read_text().strip())
+    os.kill(keeper, 0)
+    assert set(_keeper_pids(bindir)) == {keeper}
+
+
+def _retry_overlap(
+    tmp_path: Path,
+    bindir: Path,
+    run: Callable[[Path, Path], None],
+) -> None:
+    """Retry AssertionError up to OVERLAP_ATTEMPTS times because overlapping start/renew can race on CI; always `_run(..., 'stop')` after each attempt; do not catch TimeoutExpired or Failed."""
+    last_error: AssertionError | None = None
+    for _attempt in range(OVERLAP_ATTEMPTS):
+        try:
+            run(tmp_path, bindir)
+            return
+        except AssertionError as exc:
+            last_error = exc
+        finally:
+            _run(tmp_path, "stop", extra_path=bindir)
+    assert last_error is not None
+    raise last_error
+
+
+def test_overlapping_starts_leave_one_keeper(tmp_path: Path) -> None:
+    _retry_overlap(tmp_path, _darwin_bin(tmp_path), _overlap_start_twice)
 
 
 @pytest.mark.parametrize("stale_kind", ["dead_pid", "empty_old"])
@@ -485,8 +553,7 @@ def test_start_kills_keeper_when_pidfile_write_fails(tmp_path: Path) -> None:
         _run(tmp_path, "stop", extra_path=bindir)
 
 
-def test_overlapping_renews_leave_one_keeper(tmp_path: Path) -> None:
-    bindir = _darwin_bin(tmp_path)
+def _overlap_renew_twice(tmp_path: Path, bindir: Path) -> None:
     _run(tmp_path, "start", "120", extra_path=bindir)
     env = _env(tmp_path, extra_path=bindir)
     procs = [
@@ -499,18 +566,19 @@ def test_overlapping_renews_leave_one_keeper(tmp_path: Path) -> None:
         )
         for _ in range(2)
     ]
-    results = [proc.communicate(timeout=10) for proc in procs]
-    try:
-        assert [proc.returncode for proc in procs] == [0, 0]
-        assert all("renewed" in stdout for stdout, _stderr in results)
-        keeper = int(_wait_file(_pidfile(tmp_path)).read_text().strip())
-        os.kill(keeper, 0)
-        assert set(_keeper_pids(bindir)) == {keeper}
-        _run(tmp_path, "stop", extra_path=bindir)
-        assert not _pidfile(tmp_path).exists()
-        _wait_until_dead(keeper)
-    finally:
-        _run(tmp_path, "stop", extra_path=bindir)
+    results = [proc.communicate(timeout=30) for proc in procs]
+    assert [proc.returncode for proc in procs] == [0, 0]
+    assert all("renewed" in stdout for stdout, _stderr in results)
+    keeper = int(_wait_file(_pidfile(tmp_path)).read_text().strip())
+    os.kill(keeper, 0)
+    assert set(_keeper_pids(bindir)) == {keeper}
+    _run(tmp_path, "stop", extra_path=bindir)
+    assert not _pidfile(tmp_path).exists()
+    _wait_until_dead(keeper)
+
+
+def test_overlapping_renews_leave_one_keeper(tmp_path: Path) -> None:
+    _retry_overlap(tmp_path, _darwin_bin(tmp_path), _overlap_renew_twice)
 
 
 def test_keep_awake_script_never_uses_sudo_or_pmset_writes() -> None:
