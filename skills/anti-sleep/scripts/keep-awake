@@ -4,6 +4,8 @@
 set -euo pipefail
 
 DEFAULT_TIMEOUT=28800
+LOCK_WAIT_ATTEMPTS=100
+LOCK_WAIT_PEER_ATTEMPTS=400
 umask 077
 STATE_DIR="${HOME}/Library/Caches/loadout-anti-sleep"
 PIDFILE="${STATE_DIR}/keep-awake.pid"
@@ -114,9 +116,12 @@ lock_holder_alive() {
 }
 
 lock_wait_max_attempts() {
+  # Sleep is 0.05s so LOCK_WAIT_ATTEMPTS≈5s and LOCK_WAIT_PEER_ATTEMPTS≈20s.
+  # The longer wait is for a peer keep-awake script holding the lockdir, not
+  # caffeinate. Same args= then command= fallback as is_keeper_pid.
   local holder args
   [[ -f "$LOCKDIR/pid" ]] || {
-    echo 100
+    echo "$LOCK_WAIT_ATTEMPTS"
     return 0
   }
   holder="$(tr -d '[:space:]' <"$LOCKDIR/pid" 2>/dev/null || true)"
@@ -124,9 +129,11 @@ lock_wait_max_attempts() {
   if [[ -z "$args" ]]; then
     args="$(ps -ww -p "$holder" -o command= 2>/dev/null || true)"
   fi
-  case " ${args} " in
-    *" keep-awake "*) echo 400 ;;
-    *) echo 100 ;;
+  case "$args" in
+    */keep-awake | */keep-awake\ * | keep-awake | keep-awake\ *)
+      echo "$LOCK_WAIT_PEER_ATTEMPTS"
+      ;;
+    *) echo "$LOCK_WAIT_ATTEMPTS" ;;
   esac
 }
 
@@ -144,7 +151,7 @@ reclaim_stale_lock() {
 
 acquire_lock() {
   local n=0
-  local max_attempts=100
+  local max_attempts="$LOCK_WAIT_ATTEMPTS"
   ensure_state_dir
   while ! mkdir "$LOCKDIR" 2>/dev/null; do
     n=$((n + 1))
@@ -157,8 +164,9 @@ acquire_lock() {
       sleep 0.05
       continue
     fi
-    # Reclaim orphan lockdirs quickly; dead pidfiles and aged dirs should not wedge waiters.
-    if [[ ! -f "$LOCKDIR/pid" ]] || [[ "$(lockdir_age_seconds)" -ge 5 ]] || [[ "$n" -ge "$max_attempts" ]]; then
+    # Dead pidfile: reclaim now. Empty lockdir: only after 5s or last attempt
+    # so a mkdir winner can write pid before a waiter rmdir+mkdir steals it.
+    if [[ -f "$LOCKDIR/pid" ]] || [[ "$(lockdir_age_seconds)" -ge 5 ]] || [[ "$n" -ge "$max_attempts" ]]; then
       reclaim_stale_lock
     fi
     if [[ "$n" -ge "$max_attempts" ]]; then
