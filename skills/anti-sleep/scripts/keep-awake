@@ -125,7 +125,7 @@ lock_wait_max_attempts() {
     args="$(ps -ww -p "$holder" -o command= 2>/dev/null || true)"
   fi
   case " ${args} " in
-    *" keep-awake "*) echo 200 ;;
+    *" keep-awake "*) echo 400 ;;
     *) echo 100 ;;
   esac
 }
