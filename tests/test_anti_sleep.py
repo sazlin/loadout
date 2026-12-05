@@ -241,22 +241,25 @@ def test_keep_awake_stop_kills_caffeinate(tmp_path: Path) -> None:
 def test_darwin_stub_stop_reaps_sleep_child(tmp_path: Path) -> None:
     bindir = _darwin_bin(tmp_path)
     _run(tmp_path, "start", "120", extra_path=bindir)
-    stub_pid = int(_pidfile(tmp_path).read_text().strip())
-    assert set(_keeper_pids(bindir)) == {stub_pid}
-    deadline = time.monotonic() + 1.0
-    children: list[int] = []
-    while time.monotonic() < deadline:
-        children = _sleep_999_children(stub_pid)
-        if children:
-            break
-        time.sleep(0.01)
-    assert children
-    _run(tmp_path, "stop", extra_path=bindir)
-    _wait_until_dead(stub_pid)
-    for child in children:
-        _wait_until_dead(child)
-    assert _sleep_999_children(stub_pid) == []
-    assert _keeper_pids(bindir) == []
+    try:
+        stub_pid = int(_pidfile(tmp_path).read_text().strip())
+        assert set(_keeper_pids(bindir)) == {stub_pid}
+        deadline = time.monotonic() + 1.0
+        children: list[int] = []
+        while time.monotonic() < deadline:
+            children = _sleep_999_children(stub_pid)
+            if children:
+                break
+            time.sleep(0.01)
+        assert children
+        _run(tmp_path, "stop", extra_path=bindir)
+        _wait_until_dead(stub_pid)
+        for child in children:
+            _wait_until_dead(child)
+        assert _sleep_999_children(stub_pid) == []
+        assert _keeper_pids(bindir) == []
+    finally:
+        _run(tmp_path, "stop", extra_path=bindir)
 
 
 def test_keep_awake_status_exits_nonzero_when_not_running(tmp_path: Path) -> None:
