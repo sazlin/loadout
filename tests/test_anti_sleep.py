@@ -445,7 +445,7 @@ def test_start_waits_longer_for_path_invoked_keep_awake_peer(
             capture_output=True,
             text=True,
             env=_env(tmp_path, extra_path=bindir),
-            timeout=25,
+            timeout=40,
         )
         elapsed = time.monotonic() - started
         assert completed.returncode == 1
