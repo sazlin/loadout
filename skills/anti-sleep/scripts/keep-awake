@@ -113,6 +113,23 @@ lock_holder_alive() {
   kill -0 -- "$holder" 2>/dev/null
 }
 
+lock_wait_max_attempts() {
+  local holder args
+  [[ -f "$LOCKDIR/pid" ]] || {
+    echo 100
+    return 0
+  }
+  holder="$(tr -d '[:space:]' <"$LOCKDIR/pid" 2>/dev/null || true)"
+  args="$(ps -ww -p "$holder" -o args= 2>/dev/null || true)"
+  if [[ -z "$args" ]]; then
+    args="$(ps -ww -p "$holder" -o command= 2>/dev/null || true)"
+  fi
+  case " ${args} " in
+    *" keep-awake "*) echo 200 ;;
+    *) echo 100 ;;
+  esac
+}
+
 lockdir_age_seconds() {
   local now mtime
   now="$(date +%s)"
@@ -127,11 +144,13 @@ reclaim_stale_lock() {
 
 acquire_lock() {
   local n=0
+  local max_attempts=100
   ensure_state_dir
   while ! mkdir "$LOCKDIR" 2>/dev/null; do
     n=$((n + 1))
+    max_attempts="$(lock_wait_max_attempts)"
     if lock_holder_alive; then
-      if [[ "$n" -ge 100 ]]; then
+      if [[ "$n" -ge "$max_attempts" ]]; then
         echo "anti-sleep: timed out waiting for lock" >&2
         exit 1
       fi
@@ -139,10 +158,10 @@ acquire_lock() {
       continue
     fi
     # Reclaim orphan lockdirs quickly; dead pidfiles and aged dirs should not wedge waiters.
-    if [[ ! -f "$LOCKDIR/pid" ]] || [[ "$(lockdir_age_seconds)" -ge 5 ]] || [[ "$n" -ge 100 ]]; then
+    if [[ ! -f "$LOCKDIR/pid" ]] || [[ "$(lockdir_age_seconds)" -ge 5 ]] || [[ "$n" -ge "$max_attempts" ]]; then
       reclaim_stale_lock
     fi
-    if [[ "$n" -ge 100 ]]; then
+    if [[ "$n" -ge "$max_attempts" ]]; then
       if mkdir "$LOCKDIR" 2>/dev/null; then
         break
       fi
