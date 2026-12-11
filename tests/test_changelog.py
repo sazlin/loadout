@@ -624,3 +624,10 @@ def test_slice_from_v0_119_0_to_v0_120_0_is_only_0_120_0() -> None:
     notes = _slice_sections(changelog, "v0.119.0", "v0.120.0")
 
     assert notes.strip() == "## 0.120.0"
+
+
+def test_slice_from_v0_120_0_to_v0_121_0_is_only_0_121_0() -> None:
+    changelog = (REPO / "CHANGELOG.md").read_text()
+    notes = _slice_sections(changelog, "v0.120.0", "v0.121.0")
+
+    assert notes.strip() == "## 0.121.0"
