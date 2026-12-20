@@ -4,7 +4,7 @@ from pathlib import Path
 from loadout import __version__
 
 REPO = Path(__file__).resolve().parent.parent
-RELEASE = "0.129.0"
+RELEASE = "0.130.0"
 
 
 def test_version_is_semver():
@@ -13,18 +13,18 @@ def test_version_is_semver():
     assert all(p.isdigit() for p in parts)
 
 
-def test_version_is_0_129_0():
+def test_version_is_0_130_0():
     assert __version__ == RELEASE
 
 
-def test_changelog_has_0_129_0_heading():
+def test_changelog_has_0_130_0_heading():
     headings = [line for line in (REPO / "CHANGELOG.md").read_text().splitlines() if line.startswith("## ")]
     assert f"## {RELEASE}" in headings
 
 
-def test_changelog_keeps_0_128_0_heading():
+def test_changelog_keeps_0_129_0_heading():
     headings = [line for line in (REPO / "CHANGELOG.md").read_text().splitlines() if line.startswith("## ")]
-    assert headings.index("## 0.129.0") < headings.index("## 0.128.0") < headings.index("## 0.127.0") < headings.index("## 0.126.0") < headings.index("## 0.125.0") < headings.index("## 0.124.0") < headings.index("## 0.123.0") < headings.index("## 0.122.0") < headings.index("## 0.121.0") < headings.index("## 0.120.0") < headings.index("## 0.119.0") < headings.index("## 0.118.0") < headings.index("## 0.117.0") < headings.index("## 0.116.0") < headings.index("## 0.115.0") < headings.index("## 0.114.0") < headings.index("## 0.113.0") < headings.index("## 0.112.0")
+    assert headings.index("## 0.130.0") < headings.index("## 0.129.0") < headings.index("## 0.128.0") < headings.index("## 0.127.0") < headings.index("## 0.126.0") < headings.index("## 0.125.0") < headings.index("## 0.124.0") < headings.index("## 0.123.0") < headings.index("## 0.122.0") < headings.index("## 0.121.0") < headings.index("## 0.120.0") < headings.index("## 0.119.0") < headings.index("## 0.118.0") < headings.index("## 0.117.0") < headings.index("## 0.116.0") < headings.index("## 0.115.0") < headings.index("## 0.114.0") < headings.index("## 0.113.0") < headings.index("## 0.112.0")
 
 
 def test_pyproject_version_is_0_127_0():
